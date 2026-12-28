@@ -17,7 +17,7 @@ enum class QR_mode : Py_ssize_t
 
 template<typename T>
 BatchStatus
-_qr(PyArrayObject *ap_Am, PyArrayObject *ap_Q, PyArrayObject *ap_R, PyArrayObject *ap_tau, PyArrayObject *ap_jpvt, const bool overwrite_a, const QR_mode mode, const bool pivoting, SliceStatusVec &vec_status)
+_qr(PyArrayObject *ap_Am, PyArrayObject *ap_Q, PyArrayObject *ap_R, PyArrayObject *ap_tau, PyArrayObject *ap_jpvt, const bool overwrite_a, const QR_mode mode, const bool pivoting, const bool check_finite, SliceStatusVec &vec_status)
 {
     using real_type = real_of_t<T>;
     SliceStatus slice_status;
@@ -197,13 +197,19 @@ _qr(PyArrayObject *ap_Am, PyArrayObject *ap_Q, PyArrayObject *ap_R, PyArrayObjec
          * Another optimization is to process the data for mode == RAW in the return object directly as
          * the returned array is in F-order, hence bypassing the buffer avoids two redundant copies.
          */
+        bool finite = true;
         if ((!overwrite_a && mode != QR_mode::RAW_MODE) || mode == QR_mode::FULL) {
-            copy_strided_to_f(data_A, slice_ptr_A, M, N, strides[ndim-2], strides[ndim-1], M);
+            finite = copy_strided_to_f(data_A, slice_ptr_A, M, N, strides[ndim-2], strides[ndim-1], M, check_finite);
         } else if (!overwrite_a && mode == QR_mode::RAW_MODE) {
-            copy_strided_to_f(slice_ptr_Q, slice_ptr_A, M, N, strides[ndim-2], strides[ndim-1], M);
+            finite = copy_strided_to_f(slice_ptr_Q, slice_ptr_A, M, N, strides[ndim-2], strides[ndim-1], M, check_finite);
             data_A = slice_ptr_Q; // Add alias for easier to read codepaths later on.
         } else if (overwrite_a && (mode == QR_mode::RAW_MODE || mode == QR_mode::R || mode == QR_mode::ECONOMIC)) {
             data_A = slice_ptr_A;
+            if (check_finite) { finite = validate_finite(data_A, M, N, strides[ndim-2], strides[ndim-1]); }
+        }
+
+        if (!finite) {
+            return {BatchCode::non_finite, nullptr, 0};
         }
 
         init_status(slice_status, idx, St::GENERAL);

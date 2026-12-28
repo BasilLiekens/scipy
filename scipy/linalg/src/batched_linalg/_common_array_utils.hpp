@@ -25,6 +25,7 @@ enum class BatchCode {
     too_large,            ///< A dimension or workspace size passed to LAPACK does not fit CBLAS_INT.
     lapack_error,         ///< A LAPACK routine rejected an argument (info < 0).
     bad_dtype,            ///< The array dtype is not float32, float64, complex64 or complex128.
+    non_finite,           ///< The array contained non-finite values when `check_finite` was enabled.
     unexpected_exception, ///< A driver threw a C++ exception other than std::bad_alloc.
 };
 
@@ -336,21 +337,24 @@ T* compute_slice_ptr(const npy_intp idx, char *data, const npy_intp ndim, const 
 }
 
 
-/**
- * @brief Copy a strided m-by-n matrix into a column-major buffer.
- *
- * @param dst  Column-major destination; element (i, j) is written to `dst[i + j*ld]`.
- * @param src  First element of the source matrix.
- * @param m    Number of rows.
- * @param n    Number of columns.
- * @param s0   Byte stride between consecutive rows of @p src; may be negative.
- * @param s1   Byte stride between consecutive columns of @p src; may be negative.
- * @param ld   Leading dimension of @p dst, at least @p m.
- */
-template<typename T>
-void copy_strided_to_f(T *dst, const T *src, const npy_intp m, const npy_intp n, const npy_intp s0, const npy_intp s1, const npy_intp ld) noexcept
-{
+template<typename T, bool check_finite>
+bool _copy_strided_to_f(T *dst, const T *src, const npy_intp m, const npy_intp n, const npy_intp s0, const npy_intp s1, const npy_intp ld) noexcept {
+    auto _validate = [&](const T data_ij, bool *finite) {
+        if constexpr (check_finite) {
+            if constexpr (is_complex_v<T>) {
+                *finite = *finite && isfinite(real(data_ij)) && isfinite(imag(data_ij));
+            } else {
+                *finite = *finite && isfinite(data_ij);
+            }
+        }
+    };
+
     const char *base = reinterpret_cast<const char *>(src);
+    bool finite_1 = true;
+    bool finite_2 = true;
+    bool finite_3 = true;
+    bool finite_4 = true;
+
     // Walk the source along its smaller stride. The magnitudes are unsigned: NumPy accepts any
     // stride for a dimension of length 1, INT64_MIN included, and std::abs of it is undefined.
     std::uint64_t abs_s0 = s0 < 0 ? 0 - static_cast<std::uint64_t>(s0) : static_cast<std::uint64_t>(s0);
@@ -358,8 +362,29 @@ void copy_strided_to_f(T *dst, const T *src, const npy_intp m, const npy_intp n,
     if (abs_s1 <= abs_s0) {
         for (npy_intp i = 0; i < m; i++) {
             const char *src_row = base + i * s0;
-            for (npy_intp j = 0; j < n; j++) {
-                dst[i + j * ld] = *reinterpret_cast<const T *>(src_row + j * s1);
+
+            npy_intp j = 0;
+            for (; j + 4 < n; j += 4) {
+                const T data_ij_1 = *reinterpret_cast<const T *>(src_row + j * s1);
+                const T data_ij_2 = *reinterpret_cast<const T *>(src_row + (j + 1) * s1);
+                const T data_ij_3 = *reinterpret_cast<const T *>(src_row + (j + 2) * s1);
+                const T data_ij_4 = *reinterpret_cast<const T *>(src_row + (j + 3) * s1);
+
+                dst[i + j * ld] = data_ij_1;
+                dst[i + (j + 1) * ld] = data_ij_2;
+                dst[i + (j + 2) * ld] = data_ij_3;
+                dst[i + (j + 3) * ld] = data_ij_4;
+
+                _validate(data_ij_1, &finite_1);
+                _validate(data_ij_2, &finite_2);
+                _validate(data_ij_3, &finite_3);
+                _validate(data_ij_4, &finite_4);
+            }
+
+            for (; j < n; j++) {
+                const T data_ij = *reinterpret_cast<const T *>(src_row + j * s1);
+                dst[i + j * ld] = data_ij;
+                _validate(data_ij, &finite_1);
             }
         }
     }
@@ -367,10 +392,170 @@ void copy_strided_to_f(T *dst, const T *src, const npy_intp m, const npy_intp n,
         for (npy_intp j = 0; j < n; j++) {
             const char *src_col = base + j * s1;
             T *dst_col = dst + j * ld;
-            for (npy_intp i = 0; i < m; i++) {
-                dst_col[i] = *reinterpret_cast<const T *>(src_col + i * s0);
+
+            npy_intp i = 0;
+            for (; i + 4 < m; i += 4) {
+                const T data_ij_1 = *reinterpret_cast<const T *>(src_col + i * s0);
+                const T data_ij_2 = *reinterpret_cast<const T *>(src_col + (i + 1) * s0);
+                const T data_ij_3 = *reinterpret_cast<const T *>(src_col + (i + 2) * s0);
+                const T data_ij_4 = *reinterpret_cast<const T *>(src_col + (i + 3) * s0);
+
+                dst_col[i] = data_ij_1;
+                dst_col[i + 1] = data_ij_2;
+                dst_col[i + 2] = data_ij_3;
+                dst_col[i + 3] = data_ij_4;
+
+                _validate(data_ij_1, &finite_1);
+                _validate(data_ij_2, &finite_2);
+                _validate(data_ij_3, &finite_3);
+                _validate(data_ij_4, &finite_4);
+            }
+
+            for (; i < m; i++) {
+                const T data_ij = *reinterpret_cast<const T *>(src_col + i * s0);
+                dst_col[i] = data_ij;
+                _validate(data_ij, &finite_1);
             }
         }
+    }
+
+    return (finite_1 && finite_2) && (finite_3 && finite_4);
+}
+
+
+/**
+ * @brief Copy a strided m-by-n matrix into a column-major buffer.
+ *
+ * @param dst           Column-major destination; element (i, j) is written to `dst[i + j*ld]`.
+ * @param src           First element of the source matrix.
+ * @param m             Number of rows.
+ * @param n             Number of columns.
+ * @param s0            Byte stride between consecutive rows of @p src; may be negative.
+ * @param s1            Byte stride between consecutive columns of @p src; may be negative.
+ * @param ld            Leading dimension of @p dst, at least @p m.
+ * @param check_finite  Whether to check if @p src contains no NaNs and infs.
+ *
+ * @return a boolean indicating whether the input array is free of NaNs and infs when `check_finite` was set.
+ */
+template<typename T>
+bool copy_strided_to_f(T *dst, const T *src, const npy_intp m, const npy_intp n, const npy_intp s0, const npy_intp s1, const npy_intp ld, const bool check_finite) noexcept {
+    return check_finite ? _copy_strided_to_f<T, true>(dst, src, m, n, s0, s1, ld) : _copy_strided_to_f<T, false>(dst, src, m, n, s0, s1, ld);
+}
+
+
+/**
+ * @brief validate whether an m-by-n matrix with contiguous columns contains no infs or NaNs.
+ */
+template<typename T> bool _validate_finite_contig(const T *src, const npy_intp m, const npy_intp n, const npy_intp s1) noexcept {
+    const char *base = reinterpret_cast<const char *>(src);
+    unsigned finite = true;
+
+    for (npy_intp i = 0; i < n; i++) {
+        const T *src_col = reinterpret_cast<const T *>(base + i * s1);
+
+        for (npy_intp j = 0; j < m; j++) {
+            const T data_ij = src_col[j];
+            if constexpr (is_complex_v<T>) {
+                finite &= static_cast<unsigned>(isfinite(real(data_ij))) & static_cast<unsigned>(isfinite(imag(data_ij)));
+            } else {
+                finite &= static_cast<unsigned>(isfinite(data_ij));
+            }
+        }
+    }
+
+    return finite;
+}
+
+template<typename T> bool _validate_finite_strided(const T *src, const npy_intp m, const npy_intp n, const npy_intp s0, const npy_intp s1) noexcept {
+    auto _validate = [&](const T data_ij, bool *finite) {
+        if constexpr (is_complex_v<T>) {
+            *finite = *finite && isfinite(real(data_ij)) && isfinite(imag(data_ij));
+        } else {
+            *finite = *finite && isfinite(data_ij);
+        }
+    };
+
+    const char *base = reinterpret_cast<const char *>(src);
+    bool finite_1 = true;
+    bool finite_2 = true;
+    bool finite_3 = true;
+    bool finite_4 = true;
+
+    std::uint64_t abs_s0 = s0 < 0 ? 0 - static_cast<std::uint64_t>(s0) : static_cast<std::uint64_t>(s0);
+    std::uint64_t abs_s1 = s1 < 0 ? 0 - static_cast<std::uint64_t>(s1) : static_cast<std::uint64_t>(s1);
+
+    // Walk the source along the smaller stride.
+    if (abs_s1 <= abs_s0) {
+        for (npy_intp i = 0; i < m; i++) {
+            const char *src_row = base + i * s0;
+
+            npy_intp j = 0;
+            for (; j + 4 < n; j += 4) {
+                const T data_ij_1 = *reinterpret_cast<const T *>(src_row + j * s1);
+                const T data_ij_2 = *reinterpret_cast<const T *>(src_row + (j + 1) * s1);
+                const T data_ij_3 = *reinterpret_cast<const T *>(src_row + (j + 2) * s1);
+                const T data_ij_4 = *reinterpret_cast<const T *>(src_row + (j + 3) * s1);
+
+                _validate(data_ij_1, &finite_1);
+                _validate(data_ij_2, &finite_2);
+                _validate(data_ij_3, &finite_3);
+                _validate(data_ij_4, &finite_4);
+            }
+
+            for (; j < n; j++) {
+                const T data_ij = *reinterpret_cast<const T *>(src_row + j * s1);
+                _validate(data_ij, &finite_1);
+            }
+        }
+    } else {
+        for (npy_intp i = 0; i < n; i++) {
+            const char *src_col = base + i * s1;
+
+            npy_intp j = 0;
+            for (; j + 4 < m; j += 4) {
+                const T data_ij_1 = *reinterpret_cast<const T *>(src_col + j * s0);
+                const T data_ij_2 = *reinterpret_cast<const T *>(src_col + (j + 1) * s0);
+                const T data_ij_3 = *reinterpret_cast<const T *>(src_col + (j + 2) * s0);
+                const T data_ij_4 = *reinterpret_cast<const T *>(src_col + (j + 3) * s0);
+
+                _validate(data_ij_1, &finite_1);
+                _validate(data_ij_2, &finite_2);
+                _validate(data_ij_3, &finite_3);
+                _validate(data_ij_4, &finite_4);
+            }
+
+            for (; j < m; j++) {
+                const T data_ij = *reinterpret_cast<const T *>(src_col + j * s0);
+                _validate(data_ij, &finite_1);
+            }
+        }
+    }
+
+    return (finite_1 && finite_2) && (finite_3 && finite_4);
+}
+
+
+/**
+ * @brief Validate whether an m-by-n matrix only contains finite values
+ *
+ * @param src   The input matrix.
+ * @param m     Number of rows.
+ * @param n     Number of columns.
+ * @param s0    Byte stride between consecutive rows of @p src.
+ * @param s1    Byte stride between consecutive columns of @p src.
+ *
+ * @returns a boolean indicating whether the input matrix is free of NaNs and infs.
+ */
+template<typename T> bool validate_finite(const T *src, const npy_intp m, const npy_intp n, const npy_intp s0, const npy_intp s1) noexcept {
+    const bool contig_rows = (s1 == sizeof(T));
+    const bool contig_cols = (s0 == sizeof(T));
+
+    if (contig_rows) {
+        return _validate_finite_contig(src, n, m, s0);
+    } else if (contig_cols) {
+        return _validate_finite_contig(src, m, n, s1);
+    } else {
+        return _validate_finite_strided(src, m, n, s0, s1);
     }
 }
 

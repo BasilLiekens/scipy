@@ -333,7 +333,7 @@ def lu(a, permute_l=False, overwrite_a=False, check_finite=True,
 
     """
     (a,), xp, device = enter_numpy_sandwich(a)
-    a1 = np.asarray_chkfinite(a) if check_finite else np.asarray(a)
+    a1 = np.asarray(a)
     _deprecate_dtypes("lu", a1)
     if a1.ndim < 2:
         raise ValueError('The input array must be at least two-dimensional.')
@@ -370,7 +370,7 @@ def lu(a, permute_l=False, overwrite_a=False, check_finite=True,
             result = P, np.ones_like(a1), (a1 if overwrite_a else a1.copy())
             return exit_numpy_sandwich(result, xp, device)
 
-    P, L, U = _linalg_lu(a1, permute_l, overwrite_a)
+    P, L, U = _linalg_lu(a1, permute_l, overwrite_a, check_finite)
 
     # Convert permutation vecs to permutation arrays
     # permute_l=False needed to enter here to avoid wasted efforts

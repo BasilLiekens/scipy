@@ -12,6 +12,7 @@
 #include <tuple>
 #include <type_traits>
 #include <vector>
+#include "modsupport.h"
 #include "numpy/arrayobject.h"
 #include "numpy/npy_math.h"
 
@@ -123,6 +124,8 @@ set_batch_error(const BatchStatus status, const char *func, const int typenum) {
                 "scipy.linalg.%s: a LAPACK routine rejected one of its arguments.", func);
         case BatchCode::bad_dtype:
             return PyErr_Format(PyExc_TypeError, "scipy.linalg.%s: unsupported array dtype.", func);
+        case BatchCode::non_finite:
+            return PyErr_Format(PyExc_ValueError, "scipy.linalg.%s: arrays must not contain infs or NaNs.", func);
         case BatchCode::unexpected_exception:
             return PyErr_Format(PyExc_RuntimeError,
                 "scipy.linalg.%s: internal error, an unexpected C++ exception was thrown.", func);
@@ -143,9 +146,10 @@ _linalg_inv(PyObject* Py_UNUSED(dummy), PyObject* args) {
     St structure = St::NONE;
     int overwrite_a = 0;
     int lower = 0;
+    int check_finite = 1;
 
     // Get the input array
-    if (!PyArg_ParseTuple(args, ("O!|npp"), &PyArray_Type, (PyObject **)&ap_Am, &structure, &overwrite_a, &lower)) {
+    if (!PyArg_ParseTuple(args, ("O!|nppp"), &PyArray_Type, (PyObject **)&ap_Am, &structure, &overwrite_a, &lower, &check_finite)) {
         return NULL;
     }
 
@@ -179,7 +183,7 @@ _linalg_inv(PyObject* Py_UNUSED(dummy), PyObject* args) {
     Py_BEGIN_ALLOW_THREADS
     status = dispatch_dtype(typenum, [&](auto tag) {
         using T = decltype(tag);
-        return _inverse<T>(ap_Am, ap_Ainv.get(), structure, lower, overwrite_a, vec_status);
+        return _inverse<T>(ap_Am, ap_Ainv.get(), structure, lower, overwrite_a, check_finite, vec_status);
     });
     Py_END_ALLOW_THREADS
     if (status.code != BatchCode::ok) { return set_batch_error(status, "inv", typenum); }
@@ -201,15 +205,17 @@ _linalg_solve(PyObject* Py_UNUSED(dummy), PyObject* args) {
     int overwrite_a = 0;
     int overwrite_b = 0;
     int transposed = 0;
-    int lower=0;
+    int lower = 0;
+    int check_finite = 1;
 
     // Get the input array
-    if (!PyArg_ParseTuple(args, "O!O!|npppp",
+    if (!PyArg_ParseTuple(args, "O!O!|nppppp",
         &PyArray_Type, (PyObject **)&ap_Am,
         &PyArray_Type, (PyObject **)&ap_b,
         &structure,
         &lower, &transposed,
-        &overwrite_a, &overwrite_b)
+        &overwrite_a, &overwrite_b,
+        &check_finite)
     ){
         return NULL;
     }
@@ -263,7 +269,7 @@ _linalg_solve(PyObject* Py_UNUSED(dummy), PyObject* args) {
     Py_BEGIN_ALLOW_THREADS
     status = dispatch_dtype(typenum, [&](auto tag) {
         using T = decltype(tag);
-        return _solve<T>(ap_Am, ap_b, ap_x.get(), structure, lower, transposed, overwrite_a, overwrite_b, vec_status);
+        return _solve<T>(ap_Am, ap_b, ap_x.get(), structure, lower, transposed, overwrite_a, overwrite_b, check_finite, vec_status);
     });
     Py_END_ALLOW_THREADS
     if (status.code != BatchCode::ok) { return set_batch_error(status, "solve", typenum); }
@@ -283,9 +289,10 @@ _linalg_qr(PyObject* Py_UNUSED(dummy), PyObject* args) {
     int overwrite_a = 0;
     QR_mode mode = QR_mode::FULL;
     int pivoting = 0;
+    int check_finite = 1;
 
     // Get the input array
-    if (!PyArg_ParseTuple(args, "O!|pnp", &PyArray_Type, (PyObject **)&ap_A, &overwrite_a, &mode, &pivoting)) {
+    if (!PyArg_ParseTuple(args, "O!|pnpp", &PyArray_Type, (PyObject **)&ap_A, &overwrite_a, &mode, &pivoting, &check_finite)) {
         return NULL;
     }
 
@@ -421,7 +428,7 @@ _linalg_qr(PyObject* Py_UNUSED(dummy), PyObject* args) {
     Py_BEGIN_ALLOW_THREADS
     status = dispatch_dtype(typenum, [&](auto tag) {
         using T = decltype(tag);
-        return _qr<T>(ap_A, ap_Q.get(), ap_R.get(), ap_tau.get(), ap_jpvt.get(), overwrite_a, mode, pivoting, vec_status);
+        return _qr<T>(ap_A, ap_Q.get(), ap_R.get(), ap_tau.get(), ap_jpvt.get(), overwrite_a, mode, pivoting, check_finite, vec_status);
     });
     Py_END_ALLOW_THREADS
     if (status.code != BatchCode::ok) { return set_batch_error(status, "qr", typenum); }
@@ -443,10 +450,11 @@ _linalg_svd(PyObject* Py_UNUSED(dummy), PyObject* args) {
     int compute_uv = 1;
     int full_matrices = 1;
     int overwrite_a = 0;
+    int check_finite = 1;
     SliceStatusVec vec_status;
 
     // Get the input array
-    if (!PyArg_ParseTuple(args, "O!s|ppp", &PyArray_Type, (PyObject **)&ap_Am,  &lapack_driver, &compute_uv, &full_matrices, &overwrite_a)) {
+    if (!PyArg_ParseTuple(args, "O!s|pppp", &PyArray_Type, (PyObject **)&ap_Am,  &lapack_driver, &compute_uv, &full_matrices, &overwrite_a, &check_finite)) {
         return NULL;
     }
 
@@ -507,7 +515,7 @@ _linalg_svd(PyObject* Py_UNUSED(dummy), PyObject* args) {
     Py_BEGIN_ALLOW_THREADS
     status = dispatch_dtype(typenum, [&](auto tag) {
         using T = decltype(tag);
-        return _svd<T>(ap_Am, ap_U.get(), ap_S.get(), ap_Vh.get(), job, use_gesdd, overwrite_a, vec_status);
+        return _svd<T>(ap_Am, ap_U.get(), ap_S.get(), ap_Vh.get(), job, use_gesdd, overwrite_a, check_finite, vec_status);
     });
     Py_END_ALLOW_THREADS
     if (status.code != BatchCode::ok) { return set_batch_error(status, "svd", typenum); }
@@ -532,9 +540,10 @@ _linalg_lstsq(PyObject* Py_UNUSED(dummy), PyObject* args) {
     const char *driver_name = NULL;
     int overwrite_a = 0;
     int overwrite_b = 0;
+    int check_finite = 1;
     SliceStatusVec vec_status;
 
-    if (!PyArg_ParseTuple(args, "O!O!ds|pp", &PyArray_Type, (PyObject **)&ap_Am,  &PyArray_Type, (PyObject **)&ap_b, &rcond, &driver_name, &overwrite_a, &overwrite_b)) {
+    if (!PyArg_ParseTuple(args, "O!O!ds|ppp", &PyArray_Type, (PyObject **)&ap_Am,  &PyArray_Type, (PyObject **)&ap_b, &rcond, &driver_name, &overwrite_a, &overwrite_b, &check_finite)) {
         return NULL;
     }
     if (!_check_dtype_and_flags(ap_Am, "lstsq")) { return NULL; }
@@ -604,7 +613,7 @@ _linalg_lstsq(PyObject* Py_UNUSED(dummy), PyObject* args) {
     Py_BEGIN_ALLOW_THREADS
     status = dispatch_dtype(typenum, [&](auto tag) {
         using T = decltype(tag);
-        return _lstsq<T>(ap_Am, ap_b, ap_S.get(), ap_x.get(), ap_rank.get(), rcond, driver, overwrite_a, overwrite_b, vec_status);
+        return _lstsq<T>(ap_Am, ap_b, ap_S.get(), ap_x.get(), ap_rank.get(), rcond, driver, overwrite_a, overwrite_b, check_finite, vec_status);
     });
     Py_END_ALLOW_THREADS
     if (status.code != BatchCode::ok) { return set_batch_error(status, "lstsq", typenum); }
@@ -625,12 +634,14 @@ _linalg_eig(PyObject* Py_UNUSED(dummy), PyObject* args) {
     int compute_vr = 1;
     int overwrite_a = 0;
     int overwrite_b = 0;
+    int check_finite = 0;
     SliceStatusVec vec_status;
 
-    if (!PyArg_ParseTuple(args, "O!pppp|O!",
+    if (!PyArg_ParseTuple(args, "O!ppppp|O!",
             &PyArray_Type, (PyObject **)&ap_Am,
             &compute_vl, &compute_vr,
             &overwrite_a, &overwrite_b,
+            &check_finite,
             &PyArray_Type, (PyObject **)&ap_Bm)
     ) {
         return NULL;
@@ -678,7 +689,7 @@ _linalg_eig(PyObject* Py_UNUSED(dummy), PyObject* args) {
     Py_BEGIN_ALLOW_THREADS
     status = dispatch_dtype(typenum, [&](auto tag) {
         using T = decltype(tag);
-        return _eig<T>(ap_Am, ap_Bm, ap_w.get(), ap_beta.get(), ap_vl.get(), ap_vr.get(), overwrite_a, overwrite_b, vec_status);
+        return _eig<T>(ap_Am, ap_Bm, ap_w.get(), ap_beta.get(), ap_vl.get(), ap_vr.get(), overwrite_a, overwrite_b, check_finite, vec_status);
     });
     Py_END_ALLOW_THREADS
     if (status.code != BatchCode::ok) { return set_batch_error(status, "eig", typenum); }
@@ -701,6 +712,7 @@ _linalg_eigh(PyObject* Py_UNUSED(dummy), PyObject* args) {
     int overwrite_b = 0;
     int eigvals_only = 0;
     int lower = 0;
+    int check_finite = 1;
     int vals_range = 0;
     double vl = -std::numeric_limits<double>::infinity();
     double vu = std::numeric_limits<double>::infinity();
@@ -710,9 +722,9 @@ _linalg_eigh(PyObject* Py_UNUSED(dummy), PyObject* args) {
     int itype = 1;
     SliceStatusVec vec_status;
 
-    if (!PyArg_ParseTuple(args, "O!ppipddnnn|O!pi",
+    if (!PyArg_ParseTuple(args, "O!ppippddnnn|O!pi",
         &PyArray_Type, (PyObject **)&ap_Am, &overwrite_a,
-        &eigvals_only, &vals_range, &lower,
+        &eigvals_only, &vals_range, &lower, &check_finite,
         &vl, &vu, &il, &iu, &driver_index,
         &PyArray_Type, (PyObject **)&ap_Bm, &overwrite_b, &itype)
     ) {
@@ -812,7 +824,7 @@ _linalg_eigh(PyObject* Py_UNUSED(dummy), PyObject* args) {
     status = dispatch_dtype(typenum, [&](auto tag) {
         using T = decltype(tag);
         return _eigh<T>(ap_Am, ap_Bm, ap_w.get(), ap_Z.get(), &m_found, overwrite_a, overwrite_b, itype,
-                        jobz, range, uplo, vl, vu, il, iu, driver, vec_status);
+                        jobz, range, uplo, vl, vu, il, iu, driver, check_finite, vec_status);
     });
     Py_END_ALLOW_THREADS
     if (status.code != BatchCode::ok) { return set_batch_error(status, "eigh", typenum); }
@@ -829,10 +841,11 @@ static PyObject*
 _linalg_cholesky(PyObject* Py_UNUSED(dummy), PyObject* args) {
     PyArrayObject *ap_Am = NULL;
     int lower=0, overwrite_a=0, clean=1;
+    int check_finite = 1;
     SliceStatusVec vec_status;
 
     // Get input
-    if (!PyArg_ParseTuple(args, "O!|ppp", &PyArray_Type, (PyObject **)&ap_Am, &lower, &overwrite_a, &clean)) {
+    if (!PyArg_ParseTuple(args, "O!|pppp", &PyArray_Type, (PyObject **)&ap_Am, &lower, &overwrite_a, &check_finite, &clean)) {
         return NULL;
     }
 
@@ -867,7 +880,7 @@ _linalg_cholesky(PyObject* Py_UNUSED(dummy), PyObject* args) {
     Py_BEGIN_ALLOW_THREADS
     status = dispatch_dtype(typenum, [&](auto tag) {
         using T = decltype(tag);
-        return _cholesky<T>(ap_Am, ap_Cm.get(), lower, overwrite_a, clean, vec_status);
+        return _cholesky<T>(ap_Am, ap_Cm.get(), lower, overwrite_a, check_finite, clean, vec_status);
     });
     Py_END_ALLOW_THREADS
     if (status.code != BatchCode::ok) { return set_batch_error(status, "cholesky", typenum); }
@@ -913,8 +926,9 @@ _linalg_lu(PyObject* Py_UNUSED(dummy), PyObject* args) {
     PyArrayObject *ap_a = NULL;
     int permute_l = 0;
     int overwrite_a = 0;
+    int check_finite = 1;
 
-    if (!PyArg_ParseTuple(args, "O!pp", &PyArray_Type, (PyObject **)&ap_a, &permute_l, &overwrite_a)) {
+    if (!PyArg_ParseTuple(args, "O!pp", &PyArray_Type, (PyObject **)&ap_a, &permute_l, &overwrite_a, &check_finite)) {
         return NULL;
     }
     if (!_check_dtype_and_flags(ap_a, "lu")) { return NULL; }
@@ -944,7 +958,7 @@ _linalg_lu(PyObject* Py_UNUSED(dummy), PyObject* args) {
     Py_BEGIN_ALLOW_THREADS
     status = dispatch_dtype(typenum, [&](auto tag) {
         using T = decltype(tag);
-        return _lu<T>(ap_a, ap_l.get(), ap_u.get(), ap_perm.get(), permute_l, overwrite_a);
+        return _lu<T>(ap_a, ap_l.get(), ap_u.get(), ap_perm.get(), permute_l, overwrite_a, check_finite);
     });
     Py_END_ALLOW_THREADS
     if (status.code != BatchCode::ok) { return set_batch_error(status, "lu", typenum); }
@@ -970,8 +984,9 @@ static PyObject*
 _linalg_det(PyObject* Py_UNUSED(dummy), PyObject* args) {
     PyArrayObject *ap_a = NULL;
     int overwrite_a = 0;
+    int check_finite = 1;
 
-    if (!PyArg_ParseTuple(args, "O!p", &PyArray_Type, (PyObject **)&ap_a, &overwrite_a)) {
+    if (!PyArg_ParseTuple(args, "O!pp", &PyArray_Type, (PyObject **)&ap_a, &overwrite_a, &check_finite)) {
         return NULL;
     }
     if (!_check_dtype_and_flags(ap_a, "det")) { return NULL; }
@@ -997,7 +1012,7 @@ _linalg_det(PyObject* Py_UNUSED(dummy), PyObject* args) {
     Py_BEGIN_ALLOW_THREADS
     status = dispatch_dtype(typenum, [&](auto tag) {
         using T = decltype(tag);
-        return _det<T>(ap_a, ap_det.get(), overwrite_a);
+        return _det<T>(ap_a, ap_det.get(), overwrite_a, check_finite);
     });
     Py_END_ALLOW_THREADS
     if (status.code != BatchCode::ok) { return set_batch_error(status, "det", typenum); }
@@ -1100,6 +1115,64 @@ _linalg_bandwidth(PyObject* Py_UNUSED(dummy), PyObject* args) {
 }
 
 
+static PyObject* _check_finite(PyObject* Py_UNUSED(dummy), PyObject *args) {
+    PyArrayObject *ap_a = NULL;
+
+    if (!PyArg_ParseTuple(args, "O!", &PyArray_Type, (PyObject **)&ap_a)) {
+        return NULL;
+    }
+
+    // Validate input
+    int ndim = PyArray_NDIM(ap_a);
+    if (ndim < 2) {
+        PyErr_SetString(PyExc_ValueError, "Input array must have at least 2 dimensions.");
+        return NULL;
+    }
+    if (!PyArray_ISBEHAVED_RO(ap_a)) {
+        PyErr_SetString(PyExc_TypeError, "Input array must be aligned and in native byte order.");
+        return NULL;
+    }
+
+    npy_intp *shape = PyArray_SHAPE(ap_a);
+    npy_intp *strides = PyArray_STRIDES(ap_a);
+    int64_t m = shape[ndim - 2], n = shape[ndim - 1];
+    int64_t s0 = strides[ndim - 2], s1 = strides[ndim - 1];
+    int typenum = PyArray_TYPE(ap_a);
+
+    npy_intp num_slices = 1;
+    for (npy_intp i = 0; i < ndim - 2; i++) { num_slices *= shape[i]; }
+
+
+    // Allocate return object
+    int finite = 1;
+    char *a_data = PyArray_BYTES(ap_a);
+
+    // Main batching loop
+    auto each_slice = [&](auto tag) {
+        using T = decltype(tag);
+        for (npy_intp idx = 0; idx < num_slices; idx++) {
+            const T *slice_ptr = compute_slice_ptr<const T>(idx, a_data, ndim, shape, strides);
+            if (!validate_finite(slice_ptr, m, n, s0, s1)) {
+                finite = 0;
+                break;
+            }
+        }
+    };
+
+    switch (typenum) {
+        case NPY_FLOAT32:     each_slice(f32{});        break;
+        case NPY_FLOAT64:     each_slice(f64{});        break;
+        case NPY_COMPLEX64:   each_slice(c64{});        break;
+        case NPY_COMPLEX128:  each_slice(c128{});       break;
+        default:
+            PyErr_SetString(PyExc_TypeError, "Unsupported dtype.");
+            return NULL;
+    }
+
+    return Py_BuildValue("p", finite);
+}
+
+
 static char doc_det[] = (
     "_linalg_det(a, overwrite_a, /)\n"
     "\n"
@@ -1177,6 +1250,7 @@ static char doc_eig[] = ("eigenvalue solver.");
 static char doc_eigh[] = ("eigenvalue solver for symmetric/hermitian matrices.");
 static char doc_cholesky[] = ("Cholesky factorization.");
 static char doc_qr[] = ("Compute the qr decomposition.");
+static char doc_check_finite[] = ("Check whether all elements of the input are finite.");
 
 static struct PyMethodDef module_methods[] = {
   {"_bandwidth", _linalg_bandwidth, METH_VARARGS, doc_bandwidth},
@@ -1190,6 +1264,7 @@ static struct PyMethodDef module_methods[] = {
   {"_eigh", _linalg_eigh, METH_VARARGS, doc_eigh},
   {"_cholesky", _linalg_cholesky, METH_VARARGS, doc_cholesky},
   {"_qr", _linalg_qr, METH_VARARGS, doc_qr},
+  {"_check_finite", _check_finite, METH_VARARGS, doc_check_finite},
   {NULL, NULL, 0, NULL}
 };
 

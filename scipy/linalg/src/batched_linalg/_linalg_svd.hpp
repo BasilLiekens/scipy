@@ -84,7 +84,7 @@ gesdd_min_lwork(const std::uint64_t m, const std::uint64_t n, const char jobz)
 
 template<typename T>
 BatchStatus
-_svd(PyArrayObject* ap_Am, PyArrayObject *ap_U, PyArrayObject *ap_S, PyArrayObject *ap_Vh, const SvdJob job, const bool use_gesdd, const bool overwrite_a, SliceStatusVec& vec_status)
+_svd(PyArrayObject* ap_Am, PyArrayObject *ap_U, PyArrayObject *ap_S, PyArrayObject *ap_Vh, const SvdJob job, const bool use_gesdd, const bool overwrite_a, const bool check_finite, SliceStatusVec& vec_status)
 {
     using real_type = real_of_t<T>; // f32 if T==c64 etc
     SliceStatus slice_status;
@@ -221,10 +221,17 @@ _svd(PyArrayObject* ap_Am, PyArrayObject *ap_U, PyArrayObject *ap_S, PyArrayObje
     for (npy_intp idx = 0; idx < outer_size; idx++) {
         init_status(slice_status, idx, St::GENERAL);
 
+        bool finite = true;
         if (!overwrite_a) {
             // copy the slice to `data` in F order
             T *slice_ptr = compute_slice_ptr<T>(idx, Am_data, ndim, shape, strides);
-            copy_strided_to_f(data, slice_ptr, m, n, strides[ndim-2], strides[ndim-1], m);
+            finite = copy_strided_to_f(data, slice_ptr, m, n, strides[ndim-2], strides[ndim-1], m, check_finite);
+        } else if (check_finite) {
+            finite = validate_finite(data, m, n, strides[ndim-2], strides[ndim-1]);
+        }
+
+        if (!finite) {
+            return {BatchCode::non_finite, nullptr, 0};
         }
 
         // SVD the slice

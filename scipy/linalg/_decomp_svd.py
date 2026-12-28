@@ -155,7 +155,7 @@ def svd(a, full_matrices=True, compute_uv=True, overwrite_a=False,
 
     (a,), xp, device = enter_numpy_sandwich(a)
     # basic sanity checks of the input matrix
-    a1 = _asarray_validated(a, check_finite=check_finite)
+    a1 = np.asarray(a)
     _deprecate_dtypes("svd", a1)
 
     if a1.ndim < 2:
@@ -207,7 +207,7 @@ def svd(a, full_matrices=True, compute_uv=True, overwrite_a=False,
                                  "required.")
 
     res = _batched_linalg._svd(
-        a1, lapack_driver, compute_uv, full_matrices, overwrite_a
+        a1, lapack_driver, compute_uv, full_matrices, overwrite_a, check_finite
     )
 
     err_lst = res[-1]

@@ -216,7 +216,7 @@ def eig(a, b=None, left=False, right=True, overwrite_a=False,
     """
     (a, b), xp, device = enter_numpy_sandwich(a, b)
     # basic sanity checks of the input matrix
-    a1 = _asarray_validated(a, check_finite=check_finite)
+    a1 = np.asarray(a)
     _deprecate_dtypes("eig", a1)
 
     if len(a1.shape) < 2 or a1.shape[-1] != a1.shape[-2]:
@@ -232,7 +232,7 @@ def eig(a, b=None, left=False, right=True, overwrite_a=False,
     overwrite_a = overwrite_a and (a1.ndim == 2) and (a1.flags["F_CONTIGUOUS"])
 
     if b is not None:
-        b1 = _asarray_validated(b, check_finite=check_finite)
+        b1 = np.asarray(b)
         _deprecate_dtypes("eig", b1)
 
         a1, b1 = _ensure_dtype_cdsz(a1, b1)  # NB: makes a1.dtype == b1.dtype, if needed
@@ -272,7 +272,7 @@ def eig(a, b=None, left=False, right=True, overwrite_a=False,
     if b is None:
         # regular eigenvalue problem
         w, beta, vl, vr, err_lst  = _batched_linalg._eig(
-            a1, left, right, overwrite_a, False
+            a1, left, right, overwrite_a, False, check_finite
         )
 
         if err_lst:
@@ -281,7 +281,7 @@ def eig(a, b=None, left=False, right=True, overwrite_a=False,
     else:
         # b is not None: generalized eigenvalue problem
         w, beta, vl, vr, err_lst = _batched_linalg._eig(
-            a1, left, right, overwrite_a, overwrite_b, b1
+            a1, left, right, overwrite_a, overwrite_b, check_finite, b1
         )
 
         if err_lst:
@@ -490,7 +490,7 @@ def eigh(a, b=None, *, lower=True, eigvals_only=False, overwrite_a=False,
             ''.format(driver, '", "'.join(driver_map)))
 
     ## Check input arrays
-    a1 = _asarray_validated(a, check_finite=check_finite)
+    a1 = np.asarray(a)
     _deprecate_dtypes("linalg.eigh", a1)
     if a1.ndim < 2 or a1.shape[-2] != a1.shape[-1]:
         raise ValueError(f"Expected 'a' array with square slices, got {a1.shape=}")
@@ -502,7 +502,7 @@ def eigh(a, b=None, *, lower=True, eigvals_only=False, overwrite_a=False,
     overwrite_a = overwrite_a and a1.ndim == 2 and a1.flags["F_CONTIGUOUS"]
 
     if b is not None:
-        b1 = _asarray_validated(b, check_finite=check_finite)
+        b1 = np.asarray(b)
         _deprecate_dtypes("linalg.eigh", b1)
         if b1.ndim < 2 or b1.shape[-2] != b1.shape[-1]:
             raise ValueError(f"expected 'b' array with square slices, got {b1.shape=}")
@@ -580,12 +580,16 @@ def eigh(a, b=None, *, lower=True, eigvals_only=False, overwrite_a=False,
 
     driver_index = driver_map[driver]
     if b is None:
-        w, Z, m, ret_lst = _batched_linalg._eigh(a1, overwrite_a, eigvals_only,
-            vals_range, lower, vl, vu, il, iu, driver_index)
+        w, Z, m, ret_lst = _batched_linalg._eigh(
+            a1, overwrite_a, eigvals_only, vals_range, lower, check_finite, vl, vu, il,
+            iu, driver_index
+        )
     else:
         # Generalized eigenvalue problem
-        w, Z, m, ret_lst = _batched_linalg._eigh(a1, overwrite_a, eigvals_only,
-            vals_range, lower, vl, vu, il, iu, driver_index, b1, overwrite_b, type)
+        w, Z, m, ret_lst = _batched_linalg._eigh(
+            a1, overwrite_a, eigvals_only, vals_range, lower, check_finite, vl, vu, il,
+            iu, driver_index, b1, overwrite_b, type
+        )
 
     # Handle output
     if ret_lst:

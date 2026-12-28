@@ -85,7 +85,7 @@ lstsq_max_work_size(const std::uint64_t m, const std::uint64_t n, const std::uin
 template<typename T>
 BatchStatus
 _lstsq(PyArrayObject *ap_Am, PyArrayObject *ap_b, PyArrayObject *ap_S, PyArrayObject *ap_x, PyArrayObject *ap_rank,
-       const f64 rcond, const LstsqDriver driver, const bool overwrite_a, const bool overwrite_b, SliceStatusVec& vec_status)
+       const f64 rcond, const LstsqDriver driver, const bool overwrite_a, const bool overwrite_b, const bool check_finite, SliceStatusVec& vec_status)
 {
     using real_type = real_of_t<T>; // f32 if T==c64 etc
     SliceStatus slice_status;
@@ -217,14 +217,24 @@ _lstsq(PyArrayObject *ap_Am, PyArrayObject *ap_b, PyArrayObject *ap_S, PyArrayOb
     for (npy_intp idx = 0; idx < outer_size; idx++) {
         init_status(slice_status, idx, St::GENERAL);
 
+        bool finite = true;
         if (!overwrite_a) {
             T *slice_ptr = compute_slice_ptr<T>(idx, Am_data, ndim, shape, strides);
-            copy_strided_to_f(data_a, slice_ptr, m, n, strides[ndim-2], strides[ndim-1], m);
+            finite = copy_strided_to_f(data_a, slice_ptr, m, n, strides[ndim-2], strides[ndim-1], m, check_finite);
+        } else if (check_finite) {
+            finite = validate_finite(data_a, m, n, strides[ndim-2], strides[ndim-1]);
         }
+
         if (!overwrite_b) {
             // the solvers need ldb = max(1, m, n): b fills the first m rows, x the first n
             T *slice_ptr_b = compute_slice_ptr<T>(idx, bm_data, ndim, shape_b, strides_b);
-            copy_strided_to_f(data_b, slice_ptr_b, m, nrhs, strides_b[ndim-2], strides_b[ndim-1], ldb);
+            finite = finite && copy_strided_to_f(data_b, slice_ptr_b, m, nrhs, strides_b[ndim-2], strides_b[ndim-1], ldb, check_finite);
+        } else if (check_finite) {
+            finite = finite && validate_finite(data_b, m, nrhs, strides_b[ndim-2], strides[ndim-1]);
+        }
+
+        if (!finite) {
+            return {BatchCode::non_finite, nullptr, 0};
         }
 
         switch (driver) {

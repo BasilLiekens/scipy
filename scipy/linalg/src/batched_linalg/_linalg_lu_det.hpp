@@ -150,7 +150,7 @@ det_type_t<T> det_from_lu(T *f_buf, CBLAS_INT *ipiv, const CBLAS_INT n, CBLAS_IN
  */
 template<typename T>
 BatchStatus
-_lu(PyArrayObject *ap_a, PyArrayObject *ap_l, PyArrayObject *ap_u, PyArrayObject *ap_perm, const bool permute_l, const bool overwrite_a)
+_lu(PyArrayObject *ap_a, PyArrayObject *ap_l, PyArrayObject *ap_u, PyArrayObject *ap_perm, const bool permute_l, const bool overwrite_a, const bool check_finite)
 {
     char *a_data = PyArray_BYTES(ap_a);
     npy_intp ndim = PyArray_NDIM(ap_a);
@@ -178,9 +178,17 @@ _lu(PyArrayObject *ap_a, PyArrayObject *ap_l, PyArrayObject *ap_u, PyArrayObject
     for (npy_intp idx = 0; idx < outer_size; idx++) {
         T *slice_ptr = compute_slice_ptr<T>(idx, a_data, ndim, shape, strides);
         T *f_buf = slice_ptr;
+
+        bool finite = true;
         if (!overwrite_a) {
-            copy_strided_to_f(scratch.get(), slice_ptr, m, n, s0, s1, m);
+            finite = copy_strided_to_f(scratch.get(), slice_ptr, m, n, s0, s1, m, check_finite);
             f_buf = scratch.get();
+        } else if (check_finite) {
+            finite = validate_finite(f_buf, m, n, s0, s1);
+        }
+
+        if (!finite) {
+            return {BatchCode::non_finite, nullptr, 0};
         }
 
         CBLAS_INT info = lu_decompose(f_buf, l_out + idx * m * mn, u_out + idx * mn * n,
@@ -205,7 +213,7 @@ _lu(PyArrayObject *ap_a, PyArrayObject *ap_l, PyArrayObject *ap_u, PyArrayObject
  */
 template<typename T>
 BatchStatus
-_det(PyArrayObject *ap_a, PyArrayObject *ap_det, const bool overwrite_a)
+_det(PyArrayObject *ap_a, PyArrayObject *ap_det, const bool overwrite_a, const bool check_finite)
 {
     char *a_data = PyArray_BYTES(ap_a);
     npy_intp ndim = PyArray_NDIM(ap_a);
@@ -228,9 +236,17 @@ _det(PyArrayObject *ap_a, PyArrayObject *ap_det, const bool overwrite_a)
     for (npy_intp idx = 0; idx < outer_size; idx++) {
         T *slice_ptr = compute_slice_ptr<T>(idx, a_data, ndim, shape, strides);
         T *f_buf = slice_ptr;
+
+        bool finite = true;
         if (!overwrite_a) {
-            copy_strided_to_f(scratch.get(), slice_ptr, n, n, s0, s1, n);
+            finite = copy_strided_to_f(scratch.get(), slice_ptr, n, n, s0, s1, n, check_finite);
             f_buf = scratch.get();
+        } else if (check_finite) {
+            finite = validate_finite(f_buf, n, n, s0, s1);
+        }
+
+        if (!finite) {
+            return {BatchCode::non_finite, nullptr, 0};
         }
 
         CBLAS_INT info = 0;

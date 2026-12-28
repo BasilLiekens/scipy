@@ -164,11 +164,7 @@ def qr(a, overwrite_a=False, lwork=_NoValue, mode="full", pivoting=False,
     modeFlag = modes[mode] # convert the string to an int for the C enum
 
     (a,), xp, device = enter_numpy_sandwich(a)
-    if check_finite:
-        a1 = np.asarray_chkfinite(a)
-    else:
-        a1 = np.asarray(a)
-
+    a1 = np.asarray(a)
     _deprecate_dtypes("linalg.qr", a1)
 
     if a1.ndim < 2:
@@ -235,7 +231,7 @@ def qr(a, overwrite_a=False, lwork=_NoValue, mode="full", pivoting=False,
     overwrite_a = overwrite_a and (a1.ndim == 2) and a1.flags["F_CONTIGUOUS"]
 
     # heavy lifting
-    Q, R, tau, jpvt, err_lst = _batched_linalg._qr(a1, overwrite_a, modeFlag, pivoting)
+    Q, R, tau, jpvt, err_lst = _batched_linalg._qr(a1, overwrite_a, modeFlag, pivoting, check_finite)
 
     if err_lst:
         _format_emit_errors_warnings(err_lst)

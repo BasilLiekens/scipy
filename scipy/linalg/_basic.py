@@ -204,8 +204,8 @@ def solve(a, b, lower=False, overwrite_a=False,
         raise ValueError(f'{assume_a} is not a recognized matrix structure')
 
     (a, b), xp, device = enter_numpy_sandwich(a, b)
-    a1 = np.atleast_2d(_asarray_validated(a, check_finite=check_finite))
-    b1 = np.atleast_1d(_asarray_validated(b, check_finite=check_finite))
+    a1 = np.atleast_2d(np.asarray(a))
+    b1 = np.atleast_1d(np.asarray(b))
     _deprecate_dtypes("linalg.solve", a1, b1)
 
     a1, b1 = _ensure_dtype_cdsz(a1, b1)   # XXX; b upcasts a?
@@ -258,7 +258,7 @@ def solve(a, b, lower=False, overwrite_a=False,
 
     # heavy lifting
     x, err_lst = _batched_linalg._solve(
-        a1, b1, structure, lower, transposed, overwrite_a, overwrite_b
+        a1, b1, structure, lower, transposed, overwrite_a, overwrite_b, check_finite
     )
 
     if err_lst:
@@ -1122,7 +1122,7 @@ def inv(a, overwrite_a=False, check_finite=True, *, assume_a=None, lower=False):
             [3.  , 0.25]]])
     """
     (a,), xp, device = enter_numpy_sandwich(a)
-    a1 = _asarray_validated(a, check_finite=check_finite)
+    a1 = np.asarray(a)
     _deprecate_dtypes("linalg.inv", a1)
 
     if a1.ndim < 2:
@@ -1156,7 +1156,7 @@ def inv(a, overwrite_a=False, check_finite=True, *, assume_a=None, lower=False):
     }[assume_a]
 
     # a1 is well behaved, invert it.
-    inv_a, err_lst = _batched_linalg._inv(a1, structure, overwrite_a, lower)
+    inv_a, err_lst = _batched_linalg._inv(a1, structure, overwrite_a, lower, check_finite)
 
     if err_lst:
         _format_emit_errors_warnings(err_lst)
@@ -1235,7 +1235,7 @@ def det(a, overwrite_a=False, check_finite=True):
     # The goal is to end up with a writable contiguous array to pass to Cython
 
     # First we check and make arrays.
-    a1 = np.asarray_chkfinite(a) if check_finite else np.asarray(a)
+    a1 = np.asarray(a)
     _deprecate_dtypes("linalg.det", a1)
 
     if a1.ndim < 2:
@@ -1271,7 +1271,7 @@ def det(a, overwrite_a=False, check_finite=True):
     # precision so that e.g. np.diag([1e+38, 1e+38]).astype(np.float32) does not
     # overflow.
     # A scalar for 2D input, else an array of the batch shape.
-    return exit_numpy_sandwich(_linalg_det(a1, overwrite_a), xp, device)
+    return exit_numpy_sandwich(_linalg_det(a1, overwrite_a, check_finite), xp, device)
 
 
 # Linear Least Squares
@@ -1426,8 +1426,8 @@ def lstsq(a, b, cond=None, overwrite_a=False, overwrite_b=False,
 
     (a, b), xp, device = enter_numpy_sandwich(a, b)
 
-    a1 = _asarray_validated(a, check_finite=check_finite)
-    b1 = np.atleast_1d(_asarray_validated(b, check_finite=check_finite))
+    a1 = np.asarray(a)
+    b1 = np.atleast_1d(np.asarray(b))
     if a1.ndim < 2:
         raise ValueError(
             f'Input array a should be at least 2D, got a.shape = {a1.shape}'
@@ -1477,7 +1477,7 @@ def lstsq(a, b, cond=None, overwrite_a=False, overwrite_b=False,
         cond = float(cond)
 
     x, rank, S, err_lst = _batched_linalg._lstsq(
-        a1, b1, cond, driver, overwrite_a, overwrite_b
+        a1, b1, cond, driver, overwrite_a, overwrite_b, check_finite
     )
 
     if err_lst:

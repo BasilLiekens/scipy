@@ -7,7 +7,7 @@ namespace sp_linalg {
 
 template<typename T>
 BatchStatus
-_cholesky(PyArrayObject *ap_Am, PyArrayObject *ap_Cm, const bool lower, const bool overwrite_a, const bool clean, SliceStatusVec &vec_status) {
+_cholesky(PyArrayObject *ap_Am, PyArrayObject *ap_Cm, const bool lower, const bool overwrite_a, const bool check_finite, const bool clean, SliceStatusVec &vec_status) {
     St slice_structure = St::NONE;
     SliceStatus slice_status;
 
@@ -85,9 +85,18 @@ _cholesky(PyArrayObject *ap_Am, PyArrayObject *ap_Cm, const bool lower, const bo
             data_a = &ret_data[idx * n * n];
             T *slice_ptr_A = compute_slice_ptr<T>(idx, Am_data, ndim, shape, strides);
             copy_triangle_to_C(data_a, slice_ptr_A, n, n, s0, s1, lower ? 'L' : 'U');
+
+            if (check_finite && !validate_finite(slice_ptr_A, n, n, s0, s1)) {
+                return {BatchCode::non_finite, nullptr, 0};
+            }
         } else {
             data_a = static_cast<T *>(PyArray_DATA(ap_Am));
+
+            if (check_finite && !validate_finite(data_a, n, n, s0, s1)) {
+                return {BatchCode::non_finite, nullptr, 0};
+            }
         }
+
         // NB. `overwrite_a` is only enabled when the input is 2D contiguous so
         // data is already correctly ordered in input array. If generalized to
         // `ndim > 2` this should be updated accordingly.

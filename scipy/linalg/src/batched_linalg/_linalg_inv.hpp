@@ -205,7 +205,7 @@ inline void invert_slice_diagonal(
 
 template<typename T>
 BatchStatus
-_inverse(PyArrayObject* ap_Am, PyArrayObject *ap_Ainv, const St structure, const bool lower, const bool overwrite_a, SliceStatusVec& vec_status)
+_inverse(PyArrayObject* ap_Am, PyArrayObject *ap_Ainv, const St structure, const bool lower, const bool overwrite_a, const bool check_finite, SliceStatusVec& vec_status)
 {
     int64_t lower_band = 0, upper_band = 0;
     bool is_symm = false, is_herm = false;
@@ -322,8 +322,15 @@ _inverse(PyArrayObject* ap_Am, PyArrayObject *ap_Ainv, const St structure, const
     for (npy_intp idx = 0; idx < outer_size; idx++) {
         T *slice_ptr = compute_slice_ptr<T>(idx, Am_data, ndim, shape, strides);
 
+        bool finite = true;
         if (!overwrite_a) {
-            copy_strided_to_f(data, slice_ptr, n, n, strides[ndim-2], strides[ndim-1], n);
+            finite = copy_strided_to_f(data, slice_ptr, n, n, strides[ndim-2], strides[ndim-1], n, check_finite);
+        } else if (check_finite) {
+            finite = validate_finite(data, n, n, strides[ndim-2], strides[ndim-1]);
+        }
+
+        if (!finite) {
+            return {BatchCode::non_finite, nullptr, 0};
         }
 
         // detect the structure if not given
@@ -424,7 +431,7 @@ _inverse(PyArrayObject* ap_Am, PyArrayObject *ap_Ainv, const St structure, const
                 else { // potrf failed
                     if(posdef_fallback) {
                         // restore
-                        copy_strided_to_f(data, slice_ptr, n, n, strides[ndim-2], strides[ndim-1], n);
+                        copy_strided_to_f(data, slice_ptr, n, n, strides[ndim-2], strides[ndim-1], n, check_finite);
                         init_status(slice_status, idx, slice_structure);
 
                         // no break: fall back to the symmetric solver

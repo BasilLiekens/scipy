@@ -290,7 +290,7 @@ inline void solve_slice_diagonal(
 // cluttering the main loop in `_solve` by branching to this function early.
 template<typename T>
 BatchStatus
-_solve_assume_banded(PyArrayObject *ap_Am, PyArrayObject *ap_b, PyArrayObject *ap_x, const char trans, const bool overwrite_a, const bool overwrite_b, SliceStatus slice_status, SliceStatusVec &vec_status)
+_solve_assume_banded(PyArrayObject *ap_Am, PyArrayObject *ap_b, PyArrayObject *ap_x, const char trans, const bool overwrite_a, const bool overwrite_b, const bool check_finite, SliceStatus slice_status, SliceStatusVec &vec_status)
 {
     // --------------------------------------------------------------------
     // Input Array Attributes, duplicate of `_solve()`
@@ -368,12 +368,18 @@ _solve_assume_banded(PyArrayObject *ap_Am, PyArrayObject *ap_b, PyArrayObject *a
         T* slice_ptr = compute_slice_ptr<T>(idx, Am_data, ndim, shape, strides);
 
         // Directly take into banded storage
+        if (check_finite) {
+            validate_finite(slice_ptr, n, n, strides[ndim - 2], strides[ndim - 1]);
+        }
+
         npy_intp ldab = 2 * kls[idx] + kus[idx] + 1;
         to_banded(slice_ptr, n, kls[idx], kus[idx], ldab, ab, strides[ndim-2], strides[ndim-1]);
 
         if (!overwrite_b) {
             T* slice_ptr_b = compute_slice_ptr<T>(idx, bm_data, ndim, shape_b, strides_b);
-            copy_strided_to_f(b_data, slice_ptr_b, n, nrhs, strides_b[ndim-2], strides_b[ndim-1], n);
+            copy_strided_to_f(b_data, slice_ptr_b, n, nrhs, strides_b[ndim-2], strides_b[ndim-1], n, check_finite);
+        } else if (check_finite) {
+            validate_finite(b_data, n, nrhs, 1, n);
         }
         // NB. `overwrite_b` is only set when the input is 2D F-ordered, so no copy needed then.
         // A generalization to ndim > 2 will also require computing the pointer here.
@@ -397,7 +403,7 @@ _solve_assume_banded(PyArrayObject *ap_Am, PyArrayObject *ap_b, PyArrayObject *a
 
 template<typename T>
 BatchStatus
-_solve(PyArrayObject* ap_Am, PyArrayObject *ap_b, PyArrayObject *ap_x, const St structure, const bool lower, const bool transposed, const bool overwrite_a, const bool overwrite_b, SliceStatusVec& vec_status)
+_solve(PyArrayObject* ap_Am, PyArrayObject *ap_b, PyArrayObject *ap_x, const St structure, const bool lower, const bool transposed, const bool overwrite_a, const bool overwrite_b, const bool check_finite, SliceStatusVec& vec_status)
 {
     char trans = transposed ? 'T' : 'N';
     int64_t lower_band = 0, upper_band = 0;
@@ -409,7 +415,7 @@ _solve(PyArrayObject* ap_Am, PyArrayObject *ap_b, PyArrayObject *ap_x, const St 
 
     // branch early for `assume_a = banded`
     if (structure == St::BANDED) {
-        return _solve_assume_banded<T>(ap_Am, ap_b, ap_x, trans, overwrite_a, overwrite_b, slice_status, vec_status);
+        return _solve_assume_banded<T>(ap_Am, ap_b, ap_x, trans, overwrite_a, overwrite_b, check_finite, slice_status, vec_status);
     }
 
 
@@ -508,15 +514,24 @@ _solve(PyArrayObject* ap_Am, PyArrayObject *ap_b, PyArrayObject *ap_x, const St 
     for (npy_intp idx = 0; idx < outer_size; idx++) {
         T *slice_ptr = compute_slice_ptr<T>(idx, Am_data, ndim, shape, strides);
 
+        bool finite = true;
         if (!overwrite_a) {
             // copy the slice
-            copy_strided_to_f(data, slice_ptr, n, n, strides[ndim-2], strides[ndim-1], n);
+            finite = copy_strided_to_f(data, slice_ptr, n, n, strides[ndim-2], strides[ndim-1], n, check_finite);
+        } else if (check_finite) {
+            finite = finite && validate_finite(data, n, n, strides[ndim-2], strides[ndim-1]);
         }
 
         if (!overwrite_b) {
             // copy the r.h.s, too;
             T *slice_ptr_b = compute_slice_ptr<T>(idx, bm_data, ndim_b, shape_b, strides_b);
-            copy_strided_to_f(data_b, slice_ptr_b, n, nrhs, strides_b[ndim-2], strides_b[ndim-1], n);
+            finite = finite && copy_strided_to_f(data_b, slice_ptr_b, n, nrhs, strides_b[ndim-2], strides_b[ndim-1], n, check_finite);
+        } else if (check_finite) {
+            finite = finite && validate_finite(data_b, n, nrhs, strides_b[ndim-2], strides_b[ndim-1]);
+        }
+
+        if (!finite) {
+            return {BatchCode::non_finite, nullptr, 0};
         }
 
         // detect the structure if not given
@@ -620,8 +635,8 @@ _solve(PyArrayObject* ap_Am, PyArrayObject *ap_b, PyArrayObject *ap_x, const St 
                 }
                 else { // potrf failed
                     if(posdef_fallback) {
-                        // restore
-                        copy_strided_to_f(data, slice_ptr, n, n, strides[ndim-2], strides[ndim-1], n);
+                        // restore, already checked for finiteness
+                        copy_strided_to_f(data, slice_ptr, n, n, strides[ndim-2], strides[ndim-1], n, check_finite);
                         init_status(slice_status, idx, slice_structure);
 
                         // no break: fall back to the general solver

@@ -1062,15 +1062,17 @@ class TestEigh:
         inf = np.inf
         # _eigh(a, overwrite_a, eigvals_only, range, lower, vl, vu, il, iu, driver)
         with pytest.raises(ValueError, match="compute all eigenvalues"):
-            _batched_linalg._eigh(a, False, False, 2, False, -inf, inf, 0, 20, 1)
+            _batched_linalg._eigh(
+                a, False, False, 2, False, False, -inf, inf, 0, 20, 1
+            )
         with pytest.raises(ValueError, match="not in"):
-            _batched_linalg._eigh(a, False, False, 2, False, -inf, inf, 0, 2, 3)
+            _batched_linalg._eigh(a, False, False, 2, False, False, -inf, inf, 0, 2, 3)
         with pytest.raises(ValueError, match="not in"):
-            _batched_linalg._eigh(a, False, False, 2, False, -inf, inf, 1, 0, 3)
+            _batched_linalg._eigh(a, False, False, 2, False, False, -inf, inf, 1, 0, 3)
         with pytest.raises(ValueError, match="single matrix"):
-            _batched_linalg._eigh(np.stack([a, a]), False, True, 1, False,
+            _batched_linalg._eigh(np.stack([a, a]), False, True, 1, False, False,
                                   0.0, 2.5, 0, 0, 3)
-        w, _, m, _ = _batched_linalg._eigh(a, False, False, 2, False,
+        w, _, m, _ = _batched_linalg._eigh(a, False, False, 2, False, False,
                                            -inf, inf, 0, 1, 3)
         assert m == 2
         assert_allclose(w, np.linalg.eigvalsh(a))

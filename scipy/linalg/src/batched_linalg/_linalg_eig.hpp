@@ -75,7 +75,7 @@ transform_eigvecs(complex_of_t<real_type> *dst, const real_type *v, const npy_in
 template<typename T>
 BatchStatus
 _eig(PyArrayObject *ap_Am, PyArrayObject *ap_Bm, PyArrayObject *ap_w, PyArrayObject *ap_beta,
-     PyArrayObject *ap_vl, PyArrayObject *ap_vr, const bool overwrite_a, const bool overwrite_b, SliceStatusVec& vec_status)
+     PyArrayObject *ap_vl, PyArrayObject *ap_vr, const bool overwrite_a, const bool overwrite_b, const bool check_finite, SliceStatusVec& vec_status)
 {
     using real_type = real_of_t<T>;   // f32 if T==c64 etc
     using cmplx_type = complex_of_t<T>;
@@ -186,13 +186,20 @@ _eig(PyArrayObject *ap_Am, PyArrayObject *ap_Bm, PyArrayObject *ap_w, PyArrayObj
     for (npy_intp idx = 0; idx < outer_size; idx++) {
         init_status(slice_status, idx, St::GENERAL);
 
+        bool finite = true;
         if (!overwrite_a) {
             T *slice_ptr = compute_slice_ptr<T>(idx, Am_data, ndim, shape, strides);
-            copy_strided_to_f(data_A, slice_ptr, n, n, strides[ndim-2], strides[ndim-1], n);
+            finite = copy_strided_to_f(data_A, slice_ptr, n, n, strides[ndim-2], strides[ndim-1], n, check_finite);
+        } else if (check_finite) {
+            finite = validate_finite(data_A, n, n, strides[ndim-2], strides[ndim-1]);
         }
         if (b_size) {
             T *slice_ptr = compute_slice_ptr<T>(idx, Bm_data, ndim, shape, strides_B);
-            copy_strided_to_f(data_B, slice_ptr, n, n, strides_B[ndim-2], strides_B[ndim-1], n);
+            finite = finite && copy_strided_to_f(data_B, slice_ptr, n, n, strides_B[ndim-2], strides_B[ndim-1], n, check_finite);
+        }
+
+        if (!finite) {
+            return {BatchCode::non_finite, nullptr, 0};
         }
 
         if (generalized) {
@@ -268,7 +275,7 @@ template<typename T>
 BatchStatus
 _eigh(PyArrayObject *ap_Am, PyArrayObject *ap_Bm, PyArrayObject *ap_w, PyArrayObject *ap_Z, npy_intp *m_found,
       const bool overwrite_a, const bool overwrite_b, const int itype, const char jobz, const char range, const char uplo,
-      const f64 vl, const f64 vu, const npy_intp il, const npy_intp iu, const Eigh_driver driver, SliceStatusVec& vec_status)
+      const f64 vl, const f64 vu, const npy_intp il, const npy_intp iu, const Eigh_driver driver, const bool check_finite, SliceStatusVec& vec_status)
 {
     using real_type = real_of_t<T>;
     SliceStatus slice_status;
@@ -476,14 +483,22 @@ _eigh(PyArrayObject *ap_Am, PyArrayObject *ap_Bm, PyArrayObject *ap_w, PyArrayOb
     for (npy_intp idx = 0; idx < outer_size; idx++) {
         init_status(slice_status, idx, St::GENERAL);
 
+        bool finite = true;
         if (!overwrite_a) {
             T *slice_ptr = compute_slice_ptr<T>(idx, A_data, ndim, shape, strides);
-            copy_strided_to_f(buf_A, slice_ptr, n, n, strides[ndim-2], strides[ndim-1], n);
+            finite = copy_strided_to_f(buf_A, slice_ptr, n, n, strides[ndim-2], strides[ndim-1], n, check_finite);
+        } else if (check_finite) {
+            finite = validate_finite(buf_A, n, n, strides[ndim-2], strides[ndim-1]);
         }
         if (b_size) {
             T *slice_ptr = compute_slice_ptr<T>(idx, B_data, ndim, shape, strides_B);
-            copy_strided_to_f(buf_B, slice_ptr, n, n, strides_B[ndim-2], strides_B[ndim-1], n);
+            finite = finite && copy_strided_to_f(buf_B, slice_ptr, n, n, strides_B[ndim-2], strides_B[ndim-1], n, check_finite);
         }
+
+        if (!finite) {
+            return {BatchCode::non_finite, nullptr, 0};
+        }
+
         real_type *w = buf_w ? buf_w : ptr_w;   // LAPACK writes n eigenvalues; the output holds m
 
         switch (driver) {

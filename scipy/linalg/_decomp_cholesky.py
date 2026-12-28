@@ -31,7 +31,7 @@ def _cholesky(a, lower=False, overwrite_a=False, clean=True,
     """Common code for cholesky() and cho_factor()."""
 
     # sanity checks
-    a1 = _asarray_validated(a, check_finite=check_finite)
+    a1 = np.asarray(a)
     a1 = np.atleast_2d(a1)
     if a1.shape[-1] != a1.shape[-2]:
         raise ValueError(f"Expected a square matrix or batch thereof, got {a1.shape=}")
@@ -56,7 +56,7 @@ def _cholesky(a, lower=False, overwrite_a=False, clean=True,
         return c
 
     # Heavy lifting
-    c, err_lst = _batched_linalg._cholesky(a1, lower, overwrite_a, clean)
+    c, err_lst = _batched_linalg._cholesky(a1, lower, overwrite_a, check_finite, clean)
 
     if err_lst:
         _check_format_errors_warnings("potrf", err_lst)
